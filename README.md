@@ -1,34 +1,25 @@
-# Telegram to EPG Generator
+# Telegram to EPG Generator (`tele-epg`)
 
-This project is a Python-based application designed to automatically fetch Electronic Program Guide (EPG) event listings from a Telegram chat, parse them, and generate a standard XMLTV file (`epg.xml`). It can also upload the generated file to a GitHub Gist, making it accessible for use in IPTV players and other EPG clients. The entire application is containerized with Docker for easy setup and deployment.
+A Python application that fetches sports **Schedule Lines** from a Telegram chat, parses them into localized **Programs**, runs **Scoreboard Enrichment** against ESPN's public scoreboard endpoints, generates a standard **XMLTV Guide** (`epg.xml` and `epg.xml.gz`), and publishes updates to a GitHub Gist for IPTV players (TiviMate, IPTV Smarters, Jellyfin, Plex, etc.).
 
 ## Features
 
-- **Automated EPG Generation**: Runs on a schedule to fetch the latest data from Telegram.
-- **Flexible Parsing**: Supports multiple message formats for EPG events using a pattern-based system.
-- **XMLTV Compliant**: Generates a standard `epg.xml` file compatible with most IPTV clients.
-- **Data Persistence**: Updates and merges new events with existing program data from previous runs.
-- **GitHub Gist Integration**: Automatically uploads the generated EPG to a specified GitHub Gist.
-- **Dockerized**: Easy to set up and run in a containerized environment.
-- **Interactive Setup**: Includes helper scripts for a smooth configuration process.
+- **Automated EPG Cycle**: Runs on a configurable interval (`UPDATE_INTERVAL_HOURS`) with automatic Telegram reconnection and an empty-guide guard so transient fetch issues never overwrite a live guide.
+- **Multi-Format Schedule Line Parser**: Parses 13 Telegram schedule formats (US/UK/CA/AU/PPV, `NFL LIVE` TNF/SNF/MNF, bracketed `NCAAF`/`MLB`/`NBA [BG]`, `start:`/`stop:` ISO, parenthetical UTC ISO, `kick-off`, and time-only lines anchored to the Telegram message's post timestamp) normalized to `America/New_York`.
+- **ESPN Scoreboard Enrichment**: Auto-detects leagues from channel names, titles, and generic multi-sport channels (`TNT Sports`, `DAZN`, `Setanta`, `SuperSport`, etc.) across 46+ verified leagues (NFL, CFB, NBA, WNBA, MLB, NHL, UFC/PFL/Bellator, Premier League, Champions League, La Liga, Serie A, Bundesliga, Ligue 1, MLS, F1, NASCAR, IndyCar, ATP/WTA, PGA/LPGA, AFL, and more). Uses fuzzy title matching (`rapidfuzz`) to replace approximate start times with exact kickoff times and attach rich `<desc>` metadata (league, venue, broadcast network) and team/league `<icon>` logos.
+- **Sport-Specific Durations**: Infers realistic programme stop times when end times are omitted (Soccer: 2h, Basketball/Hockey/Tennis/Racing/AFL: 2.5h, Baseball: 2h 45m, Football/MMA/Boxing: 3.5h, Golf: 4h, fallback: 3h) and omits stale (>24h old) programmes and orphan `<channel>` tags.
+- **XMLTV & Gzip Output**: Writes both `data/epg.xml` and compressed `data/epg.xml.gz` directly from memory.
+- **Deduplicated GitHub Gist Publishing**: Uploads `epg.xml` to your GitHub Gist and skips redundant uploads when the SHA-256 content hash hasn't changed.
+- **Dockerized**: Ready to build and run with Docker Compose.
 
 ## Prerequisites
 
-Before you begin, ensure you have the following installed:
+- Docker & Docker Compose
+- Python 3.11+ (for running helper scripts or tests locally)
+- Telegram API credentials (`API_ID` and `API_HASH`) from [my.telegram.org](https://my.telegram.org)
+- *(Optional)* A GitHub Personal Access Token with the `gist` scope and a target Gist ID
 
-- Docker
-- Docker Compose
-- Python 3.8+ (for running the setup scripts)
-
-You will also need:
-
-- A Telegram account.
-- Telegram API credentials (`API_ID` and `API_HASH`). You can get these from my.telegram.org.
-- A GitHub Personal Access Token with the `gist` scope enabled. You can create one here.
-
-## Setup and Installation
-
-Follow these steps to get the application up and running.
+## Setup & Deployment
 
 ### 1. Clone the Repository
 
@@ -37,87 +28,97 @@ git clone https://github.com/your-username/tele-epg.git
 cd tele-epg
 ```
 
-### 2. Run the Interactive Setup Script
+### 2. Configure `.env`
 
-The setup script will prompt you for your credentials and generate the necessary Docker configuration files (`.env`, `docker-compose.yml`, and `Dockerfile`).
+Copy the example environment file and fill in your credentials:
 
 ```bash
-python scripts/setup.py
+cp .env.example .env
 ```
 
-You will be asked to enter the following information:
+Or run the interactive setup script:
 
-- `API_ID` & `API_HASH`
-- `PHONE_NUMBER`
-- `TARGET_CHAT` (you can enter a temporary value and find the correct one in the next step)
-- `GITHUB_TOKEN`
-- `GIST_ID`
+```bash
+python3 scripts/setup.py
+```
 
 ### 3. Find Your Target Chat ID
 
-To get EPG data, the application needs to know which Telegram chat to monitor. A helper script is included to find the correct ID.
-
-Run the script:
+If you don't already know your `TARGET_CHAT` ID, run the helper script:
 
 ```bash
-python scripts/get_chat_id.py
+python3 scripts/get_chat_id.py
 ```
 
-The script will connect to your Telegram account (you may be prompted for a login code) and list your recent chats with their corresponding IDs.
+It connects to Telegram and prints your recent chats with their IDs (e.g. `-1002002220719`). Paste the target ID into `TARGET_CHAT` in `.env`.
 
-```
---- Telegram Chat ID Finder ---
-Listing your recent chats and their IDs...
-
-Chat Name                                          | Chat ID
---------------------------------------------------------------------------------
-My EPG Channel                                     | -1002002220719
-John Doe                                           | 123456789
-Some Group                                         | -987654321
-```
-
-Copy the correct ID and update the `TARGET_CHAT` variable in the `.env` file that was created in the previous step.
-
-### 4. Build and Run the Docker Container
-
-Once your `.env` file is correctly configured, you can build and start the Docker container in detached mode:
+### 4. Build and Run with Docker Compose
 
 ```bash
 docker-compose up --build -d
 ```
 
-The application will now start, fetch the initial data, and then run on the schedule you defined (`UPDATE_INTERVAL_HOURS`).
+Watch the logs to verify parsing, ESPN enrichment, and Gist publishing:
+
+```bash
+docker-compose logs -f
+```
 
 ## Configuration
 
-All configuration is managed through the `.env` file. Here are the available variables:
+All settings are loaded from environment variables (`.env` via `docker-compose.yml`):
 
-| Variable                | Description                                                                 |
-| ----------------------- | --------------------------------------------------------------------------- |
-| `API_ID`                | Your Telegram application API ID.                                           |
-| `API_HASH`              | Your Telegram application API hash.                                         |
-| `PHONE_NUMBER`          | The phone number associated with your Telegram account.                     |
-| `TARGET_CHAT`           | The ID of the Telegram chat/channel to fetch messages from.                 |
-| `UPDATE_INTERVAL_HOURS` | The interval in hours at which the script will run to refresh the EPG data. |
-| `GITHUB_TOKEN`          | Your GitHub Personal Access Token for updating the Gist.                    |
-| `GIST_ID`               | The ID of the GitHub Gist where the `epg.xml` file will be uploaded.        |
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `API_ID` | Yes | — | Telegram application API ID. |
+| `API_HASH` | Yes | — | Telegram application API hash. |
+| `PHONE_NUMBER` | Yes | — | Phone number associated with your Telegram account. |
+| `TARGET_CHAT` | Yes | — | Numeric chat/channel ID or `@username` to read messages from. |
+| `UPDATE_INTERVAL_HOURS` | No | `3` | Hours between EPG Cycles. |
+| `GITHUB_TOKEN` | No | `""` | GitHub Personal Access Token (`gist` scope) for Gist publishing. |
+| `GIST_ID` | No | `""` | Target GitHub Gist ID for `epg.xml`. |
+| `SESSION_FILE` | No | `/app/data/telegram_session` | Path to the persisted Telethon session file. |
+| `EPG_OUTPUT_FILE` | No | `/app/data/epg.xml` | Output path for `epg.xml` (`.gz` is written alongside it). |
 
-## Project Structure
+## Architecture & Project Structure
 
-The project is organized into the following directories:
+See [GLOSSARY.md](GLOSSARY.md) for the canonical domain vocabulary.
 
-- `app/`: Contains the core application logic, including the Telegram client, parser, and EPG generator.
-- `data/`: A volume-mounted directory to store the Telegram session file and the generated `epg.xml`.
-- `scripts/`: Holds helper scripts for setup and configuration.
-- `main.py`: The main entry point for the application.
-- `Dockerfile` & `docker-compose.yml`: Docker configuration files.
+```text
+tele-epg/
+├── main.py                  # Thin async loop shell invoking run_epg_cycle
+├── app/
+│   ├── config.py            # Pure load_settings(env) -> Settings
+│   ├── pipeline.py          # Single EPG Cycle orchestrator (fetch -> parse -> enrich -> write -> publish)
+│   ├── telegram/
+│   │   └── client.py        # EPGTelegramClient adapter (Telethon)
+│   ├── parser/
+│   │   ├── __init__.py      # Public interface: ProgramData, parse_line, parse_message
+│   │   └── _formats.py      # Co-located Schedule Line regexes & time normalizers
+│   ├── espn/
+│   │   ├── __init__.py      # Public interface: ESPNEnricher, enrich_programs, ScoreboardAdapter
+│   │   ├── _client.py       # HTTP scoreboard adapter, month-windowing, fallback & JSON parser
+│   │   ├── _leagues.py      # 46+ league mappings & generic multi-sport channel detection
+│   │   └── _matcher.py      # rapidfuzz title normalization & time-proximity matching
+│   ├── epg/
+│   │   └── __init__.py      # XMLTV Guide renderer (render_xmltv) & .xml/.xml.gz writer (write_epg)
+│   └── output/
+│       └── gist.py          # Stateful GistPublisher with SHA-256 deduplication
+├── scripts/
+│   ├── get_chat_id.py       # Interactive Telegram chat ID finder
+│   └── setup.py             # Interactive .env setup helper
+├── tests/                   # Interface-level pytest suite (in-memory adapters, no network calls)
+├── data/                    # Volume-mounted output (epg.xml, epg.xml.gz, telegram_session.session)
+├── GLOSSARY.md              # Project domain glossary
+├── Dockerfile
+└── docker-compose.yml
+```
 
-### A Note on Generated Files
+## Running Tests
 
-The setup script creates several files for you (`.env`, `docker-compose.yml`, `Dockerfile`) and a `data` directory. A `.gitignore` file is included to ensure that sensitive information (in `.env`) and generated data (in `data/` and `*.session`) are not committed to source control.
+Install dependencies and run the test suite locally:
 
-The `data` directory is used by the Docker container as a persistent volume to store:
-
-- `telegram_session.session`: Your authenticated Telegram session.
-- `epg.xml`: The generated XMLTV file.
-
+```bash
+pip3 install -r requirements.txt
+python3 -m pytest tests/ -v
+```

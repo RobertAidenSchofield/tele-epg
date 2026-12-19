@@ -15,14 +15,15 @@ async def main():
     """
     print("--- Telegram Chat ID Finder ---")
     try:
-        import app.config as config
-        api_id = config.API_ID
-        api_hash = config.API_HASH
-        phone = config.PHONE_NUMBER
+        from app.config import load_settings
+        settings = load_settings()
+        api_id = settings.api_id
+        api_hash = settings.api_hash
+        phone = settings.phone_number
         if not all([api_id, api_hash, phone]):
-            raise ImportError
-        print("Configuration loaded from .env file.")
-    except (ImportError, AttributeError):
+            raise ValueError("Missing Telegram credentials")
+        print("Configuration loaded from environment.")
+    except (ImportError, ValueError):
         print("Could not load from .env, please enter details manually.")
         api_id = int(input("Enter your API_ID: ").strip())
         api_hash = input("Enter your API_HASH: ").strip()

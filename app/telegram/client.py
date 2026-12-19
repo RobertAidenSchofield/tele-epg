@@ -1,87 +1,70 @@
 import logging
-from telethon import TelegramClient
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from telethon import TelegramClient
+
+from app.config import Settings
 
 logger = logging.getLogger(__name__)
 
 
 class EPGTelegramClient:
-    def __init__(self, settings=None):
-        if settings is None:
-            # Legacy: fall back to module-level config
-            import app.config as config
-            self.session_file = config.SESSION_FILE
-            self.api_id = config.API_ID
-            self.api_hash = config.API_HASH
-            self.phone_number = config.PHONE_NUMBER
-            self.target_chat = config.TARGET_CHAT
-        else:
-            self.session_file = settings.session_file
-            self.api_id = settings.api_id
-            self.api_hash = settings.api_hash
-            self.phone_number = settings.phone_number
-            self.target_chat = settings.target_chat
+    """Adapter for fetching Schedule Line messages from a Telegram chat."""
 
-        self.client = TelegramClient(self.session_file, self.api_id, self.api_hash)
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        client: Any | None = None,
+        now_fn: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._phone_number = settings.phone_number
+        self._target_chat = settings.target_chat
+        self._now_fn = now_fn if now_fn is not None else (lambda: datetime.now(timezone.utc))
+        self.client = (
+            client
+            if client is not None
+            else TelegramClient(settings.session_file, settings.api_id, settings.api_hash)
+        )
 
-    async def start(self):
-        """Connects and logs in the client."""
+    async def start(self) -> None:
+        """Connect and authenticate the Telegram client."""
         logger.info("Connecting to Telegram...")
-        await self.client.start(phone=self.phone_number)
+        await self.client.start(phone=self._phone_number)
         logger.info("Telegram client connected.")
 
-    async def stop(self):
-        """Disconnects the client."""
+    async def stop(self) -> None:
+        """Disconnect the Telegram client if connected."""
         if self.client.is_connected():
             await self.client.disconnect()
             logger.info("Telegram client disconnected.")
 
-    async def is_connected(self):
-        """Checks if the client is connected."""
-        return self.client.is_connected()
-
-    async def ensure_connected(self):
-        """Ensures the client is connected, reconnecting if necessary."""
-        if not await self.is_connected():
+    async def fetch_epg_messages(self, days: int = 7) -> list[tuple[str, datetime]]:
+        """Fetch (text, post_date) tuples from the last `days` days, reconnecting if needed."""
+        if not self.client.is_connected():
             logger.warning("Telegram client was not connected. Attempting to reconnect...")
             await self.start()
             logger.info("Telegram client reconnected.")
 
-    async def fetch_messages(self, days=7):
-        """Fetch raw message objects from the last specified number of days."""
-        await self.ensure_connected()
-        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-
+        cutoff = self._now_fn() - timedelta(days=days)
         logger.info(
             "Fetching messages from %s from the last %s day(s)...",
-            self.target_chat,
+            self._target_chat,
             days,
         )
 
-        messages = self.client.iter_messages(
-            self.target_chat,
-            limit=None,
-        )
-
-        message_list = []
-        async for message in messages:
+        results: list[tuple[str, datetime]] = []
+        async for message in self.client.iter_messages(self._target_chat, limit=None):
             if message.date < cutoff:
                 break
             if message.text:
-                message_list.append(message)
+                results.append((message.text, message.date))
 
         logger.info(
-            "Fetched %s messages with text from the last %s day(s).",
-            len(message_list),
+            "Fetched %d messages with text from the last %s day(s).",
+            len(results),
             days,
         )
-        return message_list
-
-    async def fetch_epg_messages(self, days=7):
-        """Fetch message texts and post timestamps from the last specified number of days.
-        
-        Returns a list of (text, date) tuples so downstream code doesn't
-        depend on Telethon Message types but has access to the post date.
-        """
-        raw_messages = await self.fetch_messages(days=days)
-        return [(msg.text, msg.date) for msg in raw_messages]
+        return results

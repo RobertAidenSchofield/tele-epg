@@ -1,36 +1,44 @@
-import sys
-from pathlib import Path
-from unittest.mock import patch, MagicMock
+from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from app.output.gist import upload_epg_to_gist, _last_uploaded_hashes
+from app.output import GistPublisher
 
 
-def test_gist_upload_deduplication(tmp_path):
-    epg_file = tmp_path / "epg.xml"
-    epg_file.write_text("<tv><channel id='1'/></tv>", encoding="utf-8")
+def test_gist_publisher_deduplicates_and_passes_timeout():
+    calls = []
 
-    token = "fake_token"
-    gist_id = "fake_gist_123"
+    def fake_patch(url, *, headers, json, timeout):
+        calls.append((url, headers, json, timeout))
+        return SimpleNamespace(status_code=200, text="ok")
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
+    publisher = GistPublisher("tok_123", "gist_abc", timeout=12, http_patch=fake_patch)
 
-    with patch("requests.patch", return_value=mock_response) as mock_patch:
-        # First upload: should call requests.patch
-        success_first = upload_epg_to_gist(token, gist_id, str(epg_file))
-        assert success_first is True
-        assert mock_patch.call_count == 1
+    assert publisher.publish("<tv><channel id='1'/></tv>") is True
+    assert len(calls) == 1
+    assert calls[0][0] == "https://api.github.com/gists/gist_abc"
+    assert calls[0][3] == 12
 
-        # Second upload with identical content: should skip requests.patch
-        success_second = upload_epg_to_gist(token, gist_id, str(epg_file))
-        assert success_second is True
-        assert mock_patch.call_count == 1  # Not called again
+    # Identical content skipped
+    assert publisher.publish("<tv><channel id='1'/></tv>") is True
+    assert len(calls) == 1
 
-        # Modify file: should call requests.patch again
-        epg_file.write_text("<tv><channel id='1'/><programme/></tv>", encoding="utf-8")
-        success_third = upload_epg_to_gist(token, gist_id, str(epg_file))
-        assert success_third is True
-        assert mock_patch.call_count == 2
+    # Changed content triggers new upload
+    assert publisher.publish("<tv><channel id='1'/><programme/></tv>") is True
+    assert len(calls) == 2
 
+    # Separate instance has isolated state
+    other = GistPublisher("tok_123", "gist_abc", http_patch=fake_patch)
+    assert other.publish("<tv><channel id='1'/><programme/></tv>") is True
+    assert len(calls) == 3
+
+
+def test_gist_publisher_skips_when_credentials_missing():
+    called = False
+
+    def fake_patch(*args, **kwargs):
+        nonlocal called
+        called = True
+        return SimpleNamespace(status_code=200, text="ok")
+
+    publisher = GistPublisher("", "", http_patch=fake_patch)
+    assert publisher.publish("<tv/>") is False
+    assert called is False

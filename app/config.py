@@ -1,13 +1,12 @@
 import os
-import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-logger = logging.getLogger(__name__)
 
-
-@dataclass
+@dataclass(frozen=True)
 class Settings:
     """Application settings loaded from environment variables."""
+
     api_id: int
     api_hash: str
     phone_number: str
@@ -19,42 +18,32 @@ class Settings:
     epg_output_file: str = "/app/data/epg.xml"
 
     def validate(self) -> bool:
-        """Validates that essential configuration is present."""
+        """Validate that essential configuration is present."""
         return all([self.api_id, self.api_hash, self.phone_number, self.target_chat])
 
 
-def load_settings() -> Settings:
-    """Load settings from environment variables."""
-    target_chat_raw = os.environ.get('TARGET_CHAT', '').strip()
+def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+    """Load Settings from an environment mapping without import-time side effects."""
+    source = os.environ if env is None else env
+
+    target_chat_raw = source.get("TARGET_CHAT", "").strip()
     target_chat: int | str = target_chat_raw
-    if target_chat_raw and target_chat_raw.replace('-', '', 1).isdigit():
+    if target_chat_raw and target_chat_raw.replace("-", "", 1).isdigit():
         target_chat = int(target_chat_raw)
 
+    api_id_raw = source.get("API_ID", "").strip()
+    interval_raw = source.get("UPDATE_INTERVAL_HOURS", "").strip()
+
     return Settings(
-        api_id=int(os.environ.get('API_ID', 0)),
-        api_hash=os.environ.get('API_HASH', '').strip(),
-        phone_number=os.environ.get('PHONE_NUMBER', '').strip(),
+        api_id=int(api_id_raw) if api_id_raw else 0,
+        api_hash=source.get("API_HASH", "").strip(),
+        phone_number=source.get("PHONE_NUMBER", "").strip(),
         target_chat=target_chat,
-        update_interval_hours=int(os.environ.get('UPDATE_INTERVAL_HOURS', 3)),
-        github_token=os.environ.get('GITHUB_TOKEN', '').strip(),
-        gist_id=os.environ.get('GIST_ID', '').strip(),
+        update_interval_hours=int(interval_raw) if interval_raw else 3,
+        github_token=source.get("GITHUB_TOKEN", "").strip(),
+        gist_id=source.get("GIST_ID", "").strip(),
+        session_file=source.get("SESSION_FILE", "/app/data/telegram_session").strip()
+        or "/app/data/telegram_session",
+        epg_output_file=source.get("EPG_OUTPUT_FILE", "/app/data/epg.xml").strip()
+        or "/app/data/epg.xml",
     )
-
-
-# --- Legacy module-level access (for backward compatibility during migration) ---
-# These will be removed once all modules use Settings directly.
-_settings = load_settings()
-API_ID = _settings.api_id
-API_HASH = _settings.api_hash
-PHONE_NUMBER = _settings.phone_number
-TARGET_CHAT = _settings.target_chat
-UPDATE_INTERVAL_HOURS = _settings.update_interval_hours
-GITHUB_TOKEN = _settings.github_token
-GIST_ID = _settings.gist_id
-SESSION_FILE = _settings.session_file
-EPG_OUTPUT_FILE = _settings.epg_output_file
-
-
-def validate_config() -> bool:
-    """Legacy validation function."""
-    return _settings.validate()
